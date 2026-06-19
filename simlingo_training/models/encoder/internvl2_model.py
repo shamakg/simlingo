@@ -123,7 +123,7 @@ class LingoInternVLModel(nn.Module):
                 try:
                     inputs_embeds[selected] = inputs_embeds[selected] * 0.0 + vit_embeds.reshape(-1, C_embed)
                 except Exception as e:
-                    vit_embeds = vit_embeds.reshape(-1, C)
+                    vit_embeds = vit_embeds.reshape(-1, C_embed)
                     print(f'warning: {e}, inputs_embeds[selected].shape={inputs_embeds[selected].shape}, '
                         f'vit_embeds.shape={vit_embeds.shape}')
                     n_token = selected.sum()

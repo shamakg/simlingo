@@ -67,7 +67,11 @@ class DatasetBaseConfig:
     img_shift_augmentation_prob: float = 0.5
     
     use_safety_flag: bool = False
-    
+
+    # Feed a topdown collision-heatmap image as a second view (extra ViT tile)
+    # alongside the front camera. Reads <route>/topdown_heatmap/XXXX.png.
+    use_topdown: bool = True
+
     num_route_points: int = 20
 
     route_as: str = 'target_point_command' # target_point_command, target_point, command

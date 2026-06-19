@@ -535,4 +535,24 @@
     "Please navigate towards the designated point, which is [x] meters in front of you and [y] meters to your left/right.",
     "Please follow the direction towards the navigation point located [x] meters in front and [y] meters to your left/right.",
     "Head towards the point, the next one's about [x] meters up front, [y] meters to your left/right.",
-    "Navigate towards the designated point. The next point is located [x] meters ahead and [y] meters to your left/right."]}
+    "Navigate towards the designated point. The next point is located [x] meters ahead and [y] meters to your left/right."],
+    "65": [
+    "Park in the target space.",
+    "Pull into the parking spot ahead.",
+    "Navigate to the parking space.",
+    "Park the vehicle at the target location.",
+    "Pull into the designated parking spot.",
+    "Park here.",
+    "Please park the vehicle.",
+    "Drive into the parking space and stop.",
+    "Maneuver into the parking spot.",
+    "Park the car in the indicated space.",
+    "The parking space is [x] meters ahead and [y] meters to your left. Please park there.",
+    "The parking space is [x] meters ahead and [y] meters to your right. Please park there.",
+    "Park in the spot [x] meters ahead and [y] meters to your left.",
+    "Park in the spot [x] meters ahead and [y] meters to your right.",
+    "Your parking target is [x] meters forward and [y] meters to your left.",
+    "Your parking target is [x] meters forward and [y] meters to your right."
+    ]
+
+}

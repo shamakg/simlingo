@@ -29,6 +29,55 @@ from simlingo_training.utils.projection import get_camera_intrinsics, project_po
 
 VIZ_DATA = False
 
+### SHAMAK START — topdown BEV shift-augmentation (warp the saved heatmap to match rgb_augmented)
+# Top-down BEV geometry — sourced from collision_probs/config.py (the pose the saved
+# topdown_heatmap/ images were rendered at) so the warp can never drift out of sync
+# with collection. 
+import importlib.util as _ilu
+_TOPDOWN_CFG_PATH = Path(__file__).resolve().parents[3] / 'collision_probs' / 'config.py'
+_spec = _ilu.spec_from_file_location('_collision_probs_config', _TOPDOWN_CFG_PATH)
+_cp_config = _ilu.module_from_spec(_spec)
+_spec.loader.exec_module(_cp_config)
+# half-extent = height * tan(fov/2); config.py stores height/fov, not the half-extent.
+_TOPDOWN_HALF_M = _cp_config.TOPDOWN_HEIGHT * np.tan(np.deg2rad(_cp_config.TOPDOWN_FOV / 2.0))
+
+
+def _topdown_aug_affine(size, aug_translation, aug_rotation):
+    """Pixel-space affine (2x3, source->dest) that re-expresses the ego-frame topdown
+    BEV in the shift-augmented ego frame defined by BaseDataset.augment_route:
+        p_aug = R(yaw)^T @ (p - [0, y_trans])           (p = [x_fwd, y_left], metres)
+
+    Derived solely from the pixel<->ego mapping used to render the heatmap
+    (crossing_gmm.route_corridor_mask):
+        x_ego(fwd)  = half * (1 - 2*row/size)
+        y_ego(left) = half * (2*col/size - 1)
+    so the ego origin (car) is at the image centre and BEV scale is size/(2*half) px/m.
+    Exact for ground-plane content (the risk heatmap); only raised 3-D car bodies in
+    the background carry minor parallax error.
+    """
+    half = _TOPDOWN_HALF_M
+    m = size / (2.0 * half)                       # pixels per metre
+    s2 = size / 2.0
+    c = np.cos(np.deg2rad(aug_rotation))
+    sn = np.sin(np.deg2rad(aug_rotation))
+
+    # pixel [u=col, v=row] -> ego [x_fwd, y_left]
+    A_p2e = np.array([[0.0,   -1.0 / m,  s2 / m],
+                      [1.0 / m, 0.0,    -s2 / m],
+                      [0.0,     0.0,     1.0]])
+    # ego_real -> ego_aug:  p_aug = R^T (p - t),  t = [0, y_trans]
+    A_x = np.array([[ c,  sn, -sn * aug_translation],
+                    [-sn, c,  -c  * aug_translation],
+                    [0.0, 0.0, 1.0]])
+    # ego [x_fwd, y_left] -> pixel [u=col, v=row]
+    A_e2p = np.array([[0.0,  m, s2],
+                      [-m,   0.0, s2],
+                      [0.0,  0.0, 1.0]])
+    M = A_e2p @ A_x @ A_p2e
+    return M[:2, :].astype(np.float32)
+### SHAMAK END
+
+
 class BaseDataset(Dataset):  # pylint: disable=locally-disabled, invalid-name
     """
     Base class for the dataset.
@@ -47,9 +96,11 @@ class BaseDataset(Dataset):  # pylint: disable=locally-disabled, invalid-name
         filter_infractions_per_route = True
 
         self.rgb_folder = 'rgb'
+        self.topdown_folder = 'topdown_heatmap'   # second view (collision heatmap)
         self.dreamer_folder = 'dreamer'
-        
+
         self.images = []
+        self.topdowns = []
         self.boxes = []
         self.measurements = []
         self.sample_start = []
@@ -276,6 +327,7 @@ class BaseDataset(Dataset):  # pylint: disable=locally-disabled, invalid-name
 
             for seq in range(self.skip_first_n_frames, num_seq - self.pred_len - self.hist_len - 1):
                 image = []
+                topdown = []
                 box = []
                 measurement = []
                 augment_exist = False
@@ -311,6 +363,7 @@ class BaseDataset(Dataset):  # pylint: disable=locally-disabled, invalid-name
                 augment_exist = True
                 for idx in range(self.hist_len):
                     image.append(route_dir +  f'/{self.rgb_folder}' + (f'/{(seq + idx):04}.jpg'))
+                    topdown.append(route_dir + f'/{self.topdown_folder}' + (f'/{(seq + idx):04}.jpg'))
                     box.append(route_dir + '/boxes' + (f'/{(seq + idx):04}.json.gz'))
 
                 if skip:
@@ -323,6 +376,7 @@ class BaseDataset(Dataset):  # pylint: disable=locally-disabled, invalid-name
                 measurement.append(route_dir + '/measurements')
 
                 self.images.append(image)
+                self.topdowns.append(topdown)
                 self.boxes.append(box)
                 self.measurements.append(measurement)
                 self.sample_start.append(seq)
@@ -338,6 +392,7 @@ class BaseDataset(Dataset):  # pylint: disable=locally-disabled, invalid-name
         # A workaround is to store the string lists as numpy byte objects
         # because they only have 1 refcount.
         self.images = np.array(self.images).astype(np.string_)
+        self.topdowns = np.array(self.topdowns).astype(np.string_)
         self.boxes = np.array(self.boxes).astype(np.string_)
         self.measurements = np.array(self.measurements).astype(np.string_)
         if dreamer:
@@ -459,7 +514,7 @@ class BaseDataset(Dataset):  # pylint: disable=locally-disabled, invalid-name
 
             if self.img_augmentation: # and random.random() <= self.img_augmentation_prob:
                 images_i = self.tfs(image=images_i)
-            
+
             image_org = images_i.copy()
             if self.cut_bottom_quarter or self.img_shift_augmentation:
                 # to remove the bonnet whih is important for the shifted camera augmentation
@@ -479,6 +534,44 @@ class BaseDataset(Dataset):  # pylint: disable=locally-disabled, invalid-name
         data['rgb'] = processed_image
         data['rgb_org_size'] = processed_image_org_size
 
+        return data
+
+    def load_topdown_images(self, data, topdown_paths, modality_dropout_prob=0.0,
+                            aug_translation=0.0, aug_rotation=0.0):  ### SHAMAK: aug_* params
+        """Load the topdown collision-heatmap view (second image tile).
+
+        Mirrors load_images but with no cut_bottom_quarter (the BEV has no bonnet).
+        Unlike the front camera, the BEV is orthographic on the ground plane, so the
+        shift-augmented view is just a rigid warp of the saved heatmap rather than a
+        separate render: when augment_sample swaps in rgb_augmented (and shifts the
+        waypoint labels), we apply the SAME ego-frame transform to the topdown via
+        _topdown_aug_affine so the heatmap, camera and targets all stay in one frame.
+        modality_dropout_prob blanks the tile some fraction of steps so the model
+        doesn't become fully dependent on it.
+        """
+        loaded = []
+        for i in range(self.hist_len):
+            path = str(topdown_paths[i], encoding='utf-8')
+            if not os.path.isfile(path):
+                print(f"File not found: {path}")
+                raise FileNotFoundError
+            img = cv2.imread(path, cv2.IMREAD_COLOR)
+            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+            ### SHAMAK START — shift-warp the BEV to match rgb_augmented (no-op when aug_*=0)
+            if aug_translation != 0.0 or aug_rotation != 0.0:
+                M = _topdown_aug_affine(img.shape[0], aug_translation, aug_rotation)
+                # BORDER_REPLICATE (not black) keeps newly-revealed edges asphalt-grey,
+                # matching the off-corridor background instead of injecting OOD black.
+                img = cv2.warpAffine(img, M, (img.shape[1], img.shape[0]),
+                                     flags=cv2.INTER_LINEAR,
+                                     borderMode=cv2.BORDER_REPLICATE)
+            ### SHAMAK END
+            if modality_dropout_prob > 0 and random.random() < modality_dropout_prob:
+                img = np.zeros_like(img)
+            loaded.append(img)
+
+        processed = np.transpose(np.asarray(loaded), (0, 3, 1, 2))  # (T, C, H, W)
+        data['topdown'] = processed
         return data
 
     def get_navigational_conditioning(self, data, current_measurement, target_point, next_target_point):
@@ -508,7 +601,8 @@ class BaseDataset(Dataset):  # pylint: disable=locally-disabled, invalid-name
                 3: 'go straight at the next intersection',
                 4: 'follow the road',
                 5: 'do a lane change to the left',
-                6: 'do a lane change to the right',        
+                6: 'do a lane change to the right',
+                65: 'park in the target space',
             }
             command_template_mappings = {
                 1: [0, 2, 4, 7],
@@ -517,6 +611,7 @@ class BaseDataset(Dataset):  # pylint: disable=locally-disabled, invalid-name
                 4: [38, 40, 42, 43, 44, 45],
                 5: [34, 36],
                 6: [35, 37],
+                65: [65],
             }
             command = map_command[current_measurement["command"]]
             next_command = map_command[current_measurement["next_command"]]
@@ -524,17 +619,20 @@ class BaseDataset(Dataset):  # pylint: disable=locally-disabled, invalid-name
                 next_command = f' then {next_command}'
             else:
                 next_command = ''
-            if current_measurement["command"] == 4:
+            if current_measurement["command"] in (4, 65):
                 command_str = f'Command: {command}{next_command}.'
             else:
                 command_str = f'Command: {command} in {dist_to_command} meter{next_command}.'
             target_options.append(command_str)
-            
+
             if self.use_lmdrive_commands:
-                lmdrive_index = random.choice(command_template_mappings[current_measurement["command"]])
-                lmdrive_command = random.choice(self.command_templates[str(lmdrive_index)])
-                lmdrive_command = lmdrive_command.replace('[x]', str(dist_to_command))
-                lm_command = f'Command: {lmdrive_command}.'
+                if current_measurement["command"] == 65 and "lmdrive_command" in current_measurement:
+                    lm_command = f'Command: {current_measurement["lmdrive_command"]}.'
+                else:
+                    lmdrive_index = random.choice(command_template_mappings[current_measurement["command"]])
+                    lmdrive_command = random.choice(self.command_templates[str(lmdrive_index)])
+                    lmdrive_command = lmdrive_command.replace('[x]', str(dist_to_command))
+                    lm_command = f'Command: {lmdrive_command}.'
                 target_options.append(lm_command)
         
         return target_options, placeholder_values

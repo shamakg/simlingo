@@ -110,9 +110,12 @@ class DrivingModel(pl.LightningModule):
         Samples a trajectory from the model.
         """
         self.speed_wps, self.route, self.language = None, None, []
-        try:
+        # CHANGE MADE BY SHAMAK: replaced try/except AttributeError with hasattr() so
+        # torch.compile (TorchDynamo) can trace through this branch without raising.
+        # try/except AttributeError is not handled correctly by dynamo's symbolic tracer.
+        if hasattr(example, 'driving_input'):
             driving_input = example.driving_input
-        except AttributeError:
+        else:
             driving_input = example
         
         if driving_input is not None:
@@ -272,12 +275,21 @@ class DrivingModel(pl.LightningModule):
 
 
     def validation_step(self, batch: DrivingExample, _batch_idx: int = 0):
-        
+
         output, loss_logs = self.forward_loss(batch)
         logs = output #.update(loss_logs)
-        self.log_training_output(logs, "val")
 
-        # log the loss
+        # BEGIN EDIT (autovalet): log per-component val losses to wandb explicitly,
+        # since the original log_training_output call was not appearing in wandb.
+        losses = {k: n.detach() for k, n in output.loss_averages.items()}
+        counts = {k: n.detach().sum() for k, n in output.loss_counts.items()}
+        losses["loss"] = output.loss.detach()
+        counts["loss"] = 1
+        for k, v in sorted(losses.items()):
+            log_key = f"val_losses/{k}"
+            self.log(log_key, v, batch_size=counts[k], on_step=False, on_epoch=True, prog_bar=False, logger=True, sync_dist=True, add_dataloader_idx=False)
+        # END EDIT (autovalet)
+
         self.log("val/loss", output.loss, on_step=False, on_epoch=True, prog_bar=True, logger=True)
 
         return {"loss": output.loss, "outputs": output}
@@ -727,6 +739,6 @@ class DrivingModel(pl.LightningModule):
         else:
             max_steps = self.trainer.max_steps
         scheduler = torch.optim.lr_scheduler.OneCycleLR(
-            optimizer, max_lr=self.lr, total_steps=max_steps, pct_start=self.pct_start, verbose=False
+            optimizer, max_lr=self.lr, total_steps=max_steps, pct_start=self.pct_start
         )
         return {"optimizer": optimizer, "lr_scheduler": {"scheduler": scheduler, "frequency": 1, "interval": "step"}}

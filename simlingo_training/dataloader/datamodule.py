@@ -49,6 +49,11 @@ class DataModule(LightningDataModule):
 
         self.NUM_IMAGE_PATCHES = 2
         self.IMAGES_TO_CONSIDER = ['image_ff'] # front-forward image, other images are not supported
+        # Optional second view: topdown collision heatmap as one extra ViT tile.
+        self.NUM_TOPDOWN_PATCHES = 1
+        self.use_topdown = getattr(self.base_dataset, 'use_topdown', False)
+        if self.use_topdown:
+            self.IMAGES_TO_CONSIDER = ['image_ff', 'topdown']
         # taken from:
         # https://github.com/OpenGVLab/InternVL/blob/9d3a709b16874e73ffdd38b9cf53296fae4589b9/internvl_chat/internvl/train/constants.py#L7
         # https://github.com/OpenGVLab/InternVL/blob/9d3a709b16874e73ffdd38b9cf53296fae4589b9/internvl_chat/internvl/model/internvl_chat/modeling_internvl_chat.py#L294
@@ -57,7 +62,8 @@ class DataModule(LightningDataModule):
         self.IMG_CONTEXT_TOKEN='<IMG_CONTEXT>'
 
         self.num_image_tokens_per_patch = get_num_image_tokens_per_patch(self.encoder_variant)
-        self.num_image_tokens_total = self.num_image_tokens_per_patch * self.NUM_IMAGE_PATCHES
+        num_patches_total = self.NUM_IMAGE_PATCHES + (self.NUM_TOPDOWN_PATCHES if self.use_topdown else 0)
+        self.num_image_tokens_total = self.num_image_tokens_per_patch * num_patches_total
             
         # add <WAYPOINT> token
         if 'tokenizer' in self.processor.__dict__:
@@ -231,8 +237,11 @@ class DataModule(LightningDataModule):
     def dl_collate_fn(self, data):
         BS = len(data)
         grid_nums = [self.NUM_IMAGE_PATCHES] # we split the front forward into two patches (1x2)
+        if self.use_topdown:
+            grid_nums.append(self.NUM_TOPDOWN_PATCHES)  # topdown heatmap as 1 extra tile
 
         image_ff_pixel, image_ff_sizes = None, None
+        image_topdown_pixel = None
         image_ff_org = torch.tensor(np.asarray([data[i].image_ff_org_size for i in range(BS)]))
             
         for idx, img_to_consider in enumerate(self.IMAGES_TO_CONSIDER):
@@ -263,8 +272,18 @@ class DataModule(LightningDataModule):
             if img_to_consider == 'image_ff':
                 image_ff_pixel = images_pixel
                 image_ff_sizes = image_sizes
+            elif img_to_consider == 'topdown':
+                image_topdown_pixel = images_pixel
             else:
                 raise ValueError(f"Image type {img_to_consider} not supported")
+
+        # Append the topdown tile(s) along the patch/view dim (N of [B,T,N,C,H,W]).
+        # The model runs every tile through extract_feature and fills the same
+        # <IMG_CONTEXT> block in order, so ff tiles come first then topdown.
+        if self.use_topdown and image_topdown_pixel is not None:
+            camera_images = torch.cat([image_ff_pixel, image_topdown_pixel], dim=2)
+        else:
+            camera_images = image_ff_pixel
 
         conversations = [data[i].conversation for i in range(BS)]
         conversation_dict, question_dict = get_custom_chat_template(conversations, self.tokenizer, self.encoder_variant, self.num_image_tokens_total)
@@ -317,7 +336,7 @@ class DataModule(LightningDataModule):
             eval_infos = None
         
         driving_input=DrivingInput(
-                camera_images=image_ff_pixel,  # [B, T, N, C, H, W] uint8 [0, 255]
+                camera_images=camera_images,  # [B, T, N, C, H, W] uint8 [0, 255] (ff [+ topdown])
                 image_sizes=image_ff_sizes,
                 camera_intrinsics = torch.repeat_interleave(get_camera_intrinsics(W, H, 110).unsqueeze(0), BS, dim=0).view(BS, 3, 3).float(),
                 camera_extrinsics = torch.repeat_interleave(get_camera_extrinsics().unsqueeze(0), BS, dim=0).view(BS, 4, 4).float(),

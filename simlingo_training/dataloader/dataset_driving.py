@@ -37,6 +37,7 @@ class Data_Driving(BaseDataset):  # pylint: disable=locally-disabled, invalid-na
 
         data = {}
         images = self.images[index]
+        topdowns = self.topdowns[index] if getattr(self, 'use_topdown', False) else None
         measurements = self.measurements[index]
         sample_start = self.sample_start[index]
         augment_exists = self.augment_exists[index]
@@ -275,6 +276,15 @@ class Data_Driving(BaseDataset):  # pylint: disable=locally-disabled, invalid-na
         ######## load current and past images ########
         ######################################################
         data = self.load_images(data, images, augment_sample=augment_sample)
+        if getattr(self, 'use_topdown', False):
+            ### SHAMAK START — pass shift-aug to the BEV so it tracks the camera/waypoints
+            # Apply the SAME shift augmentation to the BEV as to the camera/waypoints
+            # so all three views stay in one ego frame (no-op when augment_sample=False,
+            # since aug_translation/aug_rotation are 0.0).
+            data = self.load_topdown_images(data, topdowns, modality_dropout_prob=0.2,
+                                            aug_translation=aug_translation,
+                                            aug_rotation=aug_rotation)
+            ### SHAMAK END
         
 
         conversation_answer = [
@@ -308,6 +318,7 @@ class Data_Driving(BaseDataset):  # pylint: disable=locally-disabled, invalid-na
             answer = conversation_answer,
             image_ff = data['rgb'],
             image_ff_org_size=data['rgb_org_size'],
+            topdown = data.get('topdown'),
             waypoints = data["waypoints"],
             waypoints_1d = data["waypoints_1d"],
             path = data['route_adjusted'],

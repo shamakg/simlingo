@@ -406,7 +406,19 @@ class LingoAgent(autonomous_agent.AutonomousAgent):
             new_height = processed_image.shape[3]
             new_width = processed_image.shape[4]
             processed_image = processed_image.view(1, self.T, num_patches, C, new_height, new_width)
-            
+
+            # Optional second view: topdown collision heatmap as one extra ViT tile,
+            # mirroring the training-time IMAGES_TO_CONSIDER=['image_ff','topdown'] path.
+            # Supplied by the adapter as RGB HWC uint8 in input_data['topdown_0'].
+            use_topdown = bool(OmegaConf.select(self.cfg, 'data_module.base_dataset.use_topdown', default=False))
+            if use_topdown and input_data.get('topdown_0') is not None:
+                td_rgb = input_data['topdown_0'][1]
+                td_tiles = dynamic_preprocess(Image.fromarray(td_rgb), image_size=448,
+                                              use_thumbnail=self.cfg.model.vision_model.use_global_img, max_num=1)
+                td_pixel = torch.stack([transform(t) for t in td_tiles])
+                td_pixel = td_pixel.view(1, self.T, td_pixel.shape[0], C, new_height, new_width)
+                processed_image = torch.cat([processed_image, td_pixel], dim=2)
+
         else:
             raise NotImplementedError(f"Encoder {self.cfg.data_module.encoder} not implemented yet")
         
@@ -633,7 +645,7 @@ class LingoAgent(autonomous_agent.AutonomousAgent):
                 IMG_START_TOKEN='<img>'
                 IMG_END_TOKEN='</img>'
                 IMG_CONTEXT_TOKEN='<IMG_CONTEXT>'
-                num_patches_all = 2 # sum(grid_nums)
+                num_patches_all = processed_image.shape[2] # ff tiles (+ topdown tile); sum(grid_nums)
 
                 image_tokens = IMG_START_TOKEN + IMG_CONTEXT_TOKEN * self.num_image_token * num_patches_all + IMG_END_TOKEN
                 query = query.replace('<image>', image_tokens, 1)
@@ -684,6 +696,10 @@ class LingoAgent(autonomous_agent.AutonomousAgent):
         pred_speed_wps, pred_route, language = self.model(model_input)
         pred_speed_wps = pred_speed_wps.float() if pred_speed_wps is not None else None
         pred_route = pred_route.float() if pred_route is not None else None
+
+        # ### CHANGE MADE BY SHAMAK
+        self.latest_pred_route = pred_route[0].detach().cpu().numpy() if pred_route is not None else None
+        # # print("Trajectory Route", self.latest_pred_route)
 
         # prepare velocity input
         gt_velocity = tick_data['speed']
@@ -806,7 +822,10 @@ class LingoAgent(autonomous_agent.AutonomousAgent):
         """
         assert route_waypoints.size(0) == 1
         route_waypoints = route_waypoints[0].data.cpu().numpy()
-        speed = velocity[0].data.cpu().numpy()
+        # CHANGE MADE BY SHAMAK: velocity[0] has shape (1,) not () because
+        # tick() stores speed as FloatTensor([v]).unsqueeze(0) → shape (1,1).
+        # Using .item() forces a Python scalar so the PID window stays homogeneous.
+        speed = velocity[0].cpu().item()
         speed_waypoints = speed_waypoints[0].data.cpu().numpy()
 
         # m / s required to drive

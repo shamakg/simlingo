@@ -18,7 +18,10 @@ class LateralController:
     """
         Computes the steering angle based on the route, current speed, vehicle position, and heading.
 
-        Args:
+        Aroute = [
+            (carla.Transform(loc), RoadOption.LANEFOLLOW),
+            (carla.Transform(dest), RoadOption.LANEFOLLOW),
+        ]rgs:
             route_points (numpy.ndarray): Array of (x, y) coordinates representing the route.
             current_speed (float): Current speed of the vehicle in m/s.
             vehicle_position (numpy.ndarray): Array of (x, y) coordinates representing the vehicle's position.

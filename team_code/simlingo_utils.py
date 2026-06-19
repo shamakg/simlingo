@@ -88,4 +88,3 @@ def get_camera_extrinsics():
     extrinsics = torch.tensor(extrinsics, dtype=torch.float32)
 
     return extrinsics
-

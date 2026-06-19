@@ -6,7 +6,8 @@ class GlobalConfig:
         # -----------------------------------------------------------------------------
         self.eval_route_as = 'target_point' # "target_point" or "target_point_command" "command", -1 -> use from model config
         # if target_point_command (trained on both we eval with targetpoint)
-        self.use_cot = True
+        ## SWITCHED TO DRIVING MODE BY SHAMAK (MAY 1) 
+        self.use_cot = False
 
         self.carla_frame_rate = 1.0 / 20.0  # CARLA frame rate in milliseconds
         self.carla_fps = 20  # Simulator Frames per second

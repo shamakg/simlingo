@@ -8,7 +8,26 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytorch_lightning as pl
 import torch
+from pathlib import Path
+
 from PIL import Image, ImageDraw, ImageFont
+
+
+def _load_font(size: int) -> ImageFont.FreeTypeFont:
+    candidates = [
+        Path(__file__).parent / "arial.ttf",
+        Path(__file__).parent.parent / "arial.ttf",
+        Path(__file__).parent / "DejaVuSans.ttf",
+    ]
+    try:
+        import imgaug
+        candidates.append(Path(imgaug.__file__).parent / "DejaVuSans.ttf")
+    except ImportError:
+        pass
+    for path in candidates:
+        if path.exists():
+            return ImageFont.truetype(str(path), size)
+    return ImageFont.load_default()
 from pytorch_lightning import Callback, LightningModule, Trainer
 from pytorch_lightning.callbacks import Callback
 from pytorch_lightning.utilities import rank_zero_only
@@ -217,9 +236,9 @@ def visualise_waypoints(batch: DrivingExample, waypoints, route=False, language_
             lines_wrap = len(textwrap.wrap(wrapped_text, width=80))
             lines_wrap_pred = len(textwrap.wrap(wrapped_pred_text, width=80))
         
-            white_draw.text((10, y_curr), f'{i} GT: {wrapped_text}', fill="black", font=ImageFont.truetype(f"{repo_root}/simlingo_training/arial.ttf", 20))
+            white_draw.text((10, y_curr), f'{i} GT: {wrapped_text}', fill="black", font=_load_font(20))
             y_curr += 20*lines_wrap
-            white_draw.text((10, y_curr), f'{i} Pred: {wrapped_pred_text}', fill="black", font=ImageFont.truetype(f"{repo_root}/simlingo_training/arial.ttf", 20))
+            white_draw.text((10, y_curr), f'{i} Pred: {wrapped_pred_text}', fill="black", font=_load_font(20))
             y_curr += 20*lines_wrap_pred + 20
         ax = fig.add_subplot(rows, cols, i + 1)
         # Predicted waypoints

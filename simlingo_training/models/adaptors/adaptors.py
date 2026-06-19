@@ -141,11 +141,12 @@ class DrivingAdaptor(nn.Module):
             **kwargs
             ) -> Dict[str, Tensor]:
 
-        try:
+        # CHANGE MADE BY SHAMAK: hasattr() instead of try/except for torch.compile compatibility
+        if hasattr(driving_example, 'driving_input'):
             driving_input = driving_example.driving_input
-        except AttributeError:
+        else:
             driving_input = driving_example
-        
+
         b = driving_input.camera_images.shape[0]
         inputs = None
 
@@ -236,11 +237,12 @@ class LanguageAdaptor(nn.Module):
 
 
     def forward(self, example: DrivingExample, inference=False, **kwargs) -> Dict[str, Tensor]:
-        try:
+        # CHANGE MADE BY SHAMAK: hasattr() instead of try/except for torch.compile compatibility
+        if hasattr(example, 'driving_input'):
             driving_input = example.driving_input
-        except AttributeError:
+        else:
             driving_input = example
-            
+
         b = driving_input.camera_images.size(0)
         
         if inference:

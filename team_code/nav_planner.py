@@ -95,18 +95,32 @@ class LateralPIDController(object):
             n_lookahead = n_lookahead - 2
             n_lookahead = int(min(n_lookahead, route_np.shape[0] - 1))  # range [2, 9] - but 0 and 1 are never used because n_lookahead is overwritten below
         else:
-            n_lookahead = int(min(np.clip(self.speed_scale * current_speed + self.speed_offset, 24, 105), route_np.shape[0] - 1))
+            # SHAMAK: Changed clip minimum from hardcoded 24 (2.4m at 0.1m spacing)
+            # to self.default_lookahead so parking scenarios can set a larger value.
+            # The original 24 (2.4m) was tuned for dense A* routes; model-predicted
+            # routes have ~1.5m waypoint spacing so curvature only appears beyond ~6m
+            # — the car steers straight and misses the lateral turn into the spot.
+            # init_testbed sets default_lookahead=80 (8m) for parking compatibility.
+            n_lookahead = int(min(np.clip(self.speed_scale * current_speed + self.speed_offset, self.default_lookahead, 105), route_np.shape[0] - 1))
 
+        # # ##OVERRIDE lookahead, added by SHAMAK:
+        # add this back in order to eval the original checkpoint
+        n_lookahead = int(np.clip(10 + 4 * (current_speed), 20, 60))
+        
         n_lookahead = min(n_lookahead, len(route_np)-1)
+
+                                                                                                      
+
         desired_heading_vec = route_np[n_lookahead]
 
         yaw_path = np.arctan2(desired_heading_vec[1], desired_heading_vec[0])
         heading_error = (yaw_path) % (2*np.pi)
         heading_error = heading_error if heading_error < np.pi else heading_error - 2*np.pi
-        
+
         # the scaling doesn't deserve any specific purpose but is a leftover from a previous less efficient implementation,
         # on which we optimized the parameters
-        heading_error = heading_error * 180. / np.pi / 90.
+        ## Tuned this to improve navigation in parking (make 25 to eval original checkpoint)
+        heading_error = heading_error * 180. / np.pi / 90. # 90. # 20
 
         self._window.append(heading_error)
         self._window = self._window[-self.n:]
@@ -115,6 +129,12 @@ class LateralPIDController(object):
         integral = np.mean(self._window)
 
         steering = np.clip(self.k_p * heading_error + self.k_d * derivative + self.k_i * integral, -1., 1.).item()
+
+        # DEBUG: print to diagnose turning issue
+        # print("[STEER DEBUG] lookahead=%d target=(%.2f,%.2f) yaw_path=%.1f° heading_err=%.3f steer=%.3f speed_kmh=%.1f route_len=%d" %
+        #       (n_lookahead, float(desired_heading_vec[0]), float(desired_heading_vec[1]),
+        #        float(np.degrees(yaw_path)), float(heading_error), float(steering),
+        #        float(current_speed), len(route_np)))
 
         return steering
 

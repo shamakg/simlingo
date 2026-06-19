@@ -17,6 +17,7 @@ class DatasetOutput(NamedTuple):
     dataset: Optional[str]
     qa_templates: Optional[Tuple[str, str]] = None
     eval_infos: Optional[Dict] = None
+    topdown: Optional[Tensor] = None   # second view (topdown collision heatmap)
 
 class LanguageLabel(NamedTuple):
     phrase_ids: Tensor  # [B, max(len(tokens))] int64
