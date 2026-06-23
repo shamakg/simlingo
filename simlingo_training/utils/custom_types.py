@@ -18,6 +18,7 @@ class DatasetOutput(NamedTuple):
     qa_templates: Optional[Tuple[str, str]] = None
     eval_infos: Optional[Dict] = None
     topdown: Optional[Tensor] = None   # second view (topdown collision heatmap)
+    risk_grid: Optional[Tensor] = None  # COLLISION-LOSS: [1,H,W] un-masked obstacle risk
 
 class LanguageLabel(NamedTuple):
     phrase_ids: Tensor  # [B, max(len(tokens))] int64
@@ -53,10 +54,11 @@ class DrivingInput(NamedTuple):
 
 class DrivingLabel(NamedTuple):
     waypoints: Tensor  # [B, F, 2] 11 future waypoints 0.2s apart
-    path: Tensor 
+    path: Tensor
     answer: LanguageLabel
     image_ff_org: Tensor
     eval_infos: Optional[Dict] = None
+    risk_grid: Optional[Tensor] = None  # COLLISION-LOSS: [B,1,H,W] or None if absent
 
 class DrivingExample(NamedTuple):
     driving_input: DrivingInput

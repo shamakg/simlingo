@@ -574,6 +574,29 @@ class BaseDataset(Dataset):  # pylint: disable=locally-disabled, invalid-name
         data['topdown'] = processed
         return data
 
+    def load_risk_grids(self, data, topdown_paths, aug_translation=0.0, aug_rotation=0.0):
+        """COLLISION-LOSS: load the un-masked obstacle risk grid (risk_grid/, dumped
+        next to topdown_heatmap/) as a single-channel float[0,1] tensor [1,H,W],
+        warped with the SAME shift-aug as the BEV/waypoints so it stays in one ego
+        frame. Path is derived from the topdown path. Returns None when the grid is
+        absent (datasets baked before this feature) so the loss term is skipped."""
+        data['risk_grid'] = None
+        if topdown_paths is None:
+            return data
+        path = str(topdown_paths[0], encoding='utf-8').replace('/topdown_heatmap/', '/risk_grid/')
+        path = path.rsplit('.', 1)[0] + '.png'
+        if not os.path.isfile(path):
+            return data
+        g = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+        if g is None:
+            return data
+        if aug_translation != 0.0 or aug_rotation != 0.0:
+            M = _topdown_aug_affine(g.shape[0], aug_translation, aug_rotation)
+            g = cv2.warpAffine(g, M, (g.shape[1], g.shape[0]),
+                               flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        data['risk_grid'] = (g.astype(np.float32) / 255.0)[None]  # [1, H, W]
+        return data
+
     def get_navigational_conditioning(self, data, current_measurement, target_point, next_target_point):
         placeholder_values = {}
         target_options = []

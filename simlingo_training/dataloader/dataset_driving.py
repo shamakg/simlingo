@@ -285,6 +285,10 @@ class Data_Driving(BaseDataset):  # pylint: disable=locally-disabled, invalid-na
                                             aug_translation=aug_translation,
                                             aug_rotation=aug_rotation)
             ### SHAMAK END
+            # COLLISION-LOSS: load the un-masked risk grid (same shift-aug frame).
+            data = self.load_risk_grids(data, topdowns,
+                                        aug_translation=aug_translation,
+                                        aug_rotation=aug_rotation)
         
 
         conversation_answer = [
@@ -319,6 +323,7 @@ class Data_Driving(BaseDataset):  # pylint: disable=locally-disabled, invalid-na
             image_ff = data['rgb'],
             image_ff_org_size=data['rgb_org_size'],
             topdown = data.get('topdown'),
+            risk_grid = data.get('risk_grid'),   # COLLISION-LOSS
             waypoints = data["waypoints"],
             waypoints_1d = data["waypoints_1d"],
             path = data['route_adjusted'],

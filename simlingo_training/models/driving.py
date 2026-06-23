@@ -78,9 +78,12 @@ class DrivingModel(pl.LightningModule):
         
         driving = None
         driving = DrivingAdaptor(
-            self.language_model.hidden_size, 
+            self.language_model.hidden_size,
             speed_wps_mode=self.speed_wps_mode,
             predict_route_as_wps=self.predict_route_as_wps,
+            # COLLISION-LOSS: enable by setting model.collision_loss_weight>0 in cfg.
+            collision_loss_weight=getattr(self, 'collision_loss_weight', 0.0),
+            collision_topdown_half=getattr(self, 'collision_topdown_half', 18.0),
         )
 
         self.adaptors = AdaptorList(

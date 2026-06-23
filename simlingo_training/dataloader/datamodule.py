@@ -346,12 +346,18 @@ class DataModule(LightningDataModule):
                 prompt_inference=prompt_question_languagelabel,
             )
 
+        # COLLISION-LOSS: stack per-sample risk grids -> [B,1,H,W], or None if any absent.
+        _rg = [getattr(data[i], 'risk_grid', None) for i in range(len(data))]
+        risk_grid = (torch.tensor(np.asarray(_rg)).float()
+                     if all(r is not None for r in _rg) else None)
+
         driving_label=DrivingLabel(
                 waypoints=waypoints,
                 path=torch.tensor(np.asarray([data[i].path for i in range(len(data))])).float(), # [B, 3, RH, RW] uint8 [0, 255]
                 answer=answer_label,
                 image_ff_org=image_ff_org,
                 eval_infos=eval_infos,
+                risk_grid=risk_grid,
             )
             
         return DrivingExample(

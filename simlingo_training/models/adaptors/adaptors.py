@@ -94,11 +94,13 @@ class WaypointInputAdaptor(nn.Module):
 
 
 class DrivingAdaptor(nn.Module):
-    def __init__(self, 
-                hidden_size: int, 
-                mlp_dim=256, 
-                predict_route_as_wps=False, 
+    def __init__(self,
+                hidden_size: int,
+                mlp_dim=256,
+                predict_route_as_wps=False,
                 speed_wps_mode=False,
+                collision_loss_weight=0.0,      # COLLISION-LOSS: 0 => disabled (default)
+                collision_topdown_half=18.0,    # m, half-extent of the risk grid (TOPDOWN_HALF)
             ):
         super().__init__()
         self.heads = {}
@@ -106,6 +108,8 @@ class DrivingAdaptor(nn.Module):
 
         self.speed_wps_mode = speed_wps_mode
         self.predict_route_as_wps = predict_route_as_wps
+        self.collision_loss_weight = collision_loss_weight
+        self.collision_topdown_half = collision_topdown_half
 
         if predict_route_as_wps:
             self.future_waypoints = 20
@@ -217,6 +221,38 @@ class DrivingAdaptor(nn.Module):
             loss_dict[f"{input_type}_loss"] = (loss, torch.ones_like(loss, dtype=torch.long))
             loss_dict[f"{input_type}_prediction"] = prediction
             loss_dict[f"{input_type}_label"] = label
+
+            ## CHANGE ADDED BY SHAMAK
+            # COLLISION-LOSS (ChauffeurNet-style aux cost): penalise the predicted
+            # TIME-PARAMETERISED trajectory (speed_wps, 0.2s apart) for landing on
+            # obstacle risk. Applied to the timed waypoints -- NOT the spatial route --
+            # so "stay back / wait" is a valid zero-penalty escape for dynamic
+            # obstacles (the car simply doesn't advance into the risk), while driving
+            # into a persistent obstacle (e.g. oncoming car) is still penalised.
+            rg = getattr(example.driving_label, 'risk_grid', None)
+            ## determined by collision_loss_weight instance variable
+            if input_type == 'speed_wps' and self.collision_loss_weight > 0.0 and rg is not None:
+                rg = rg.to(prediction.device, prediction.dtype)        # [B,1,H,W] in [0,1]
+                half = self.collision_topdown_half
+                # ego (x fwd, y left) -> grid_sample coords: gx=y/half (width),
+                # gy=-x/half (height; forward = up). Out-of-grid -> 0 (padding).
+                gx = prediction[..., 1] / half
+                gy = -prediction[..., 0] / half
+                grid = torch.stack([gx, gy], dim=-1).unsqueeze(2)      # [B,F,1,2]
+                risk_at = F.grid_sample(rg, grid, mode='bilinear',
+                                        padding_mode='zeros', align_corners=False)
+                # Aggregate over the F=20 waypoints with a p-norm rather than a plain
+                # mean: a collision is a WORST-POINT event, and mean(.) dilutes a
+                # single deep incursion by ~1/F (=0.05), letting safe waypoints offset
+                # a real hit. The p-norm stays in [0,1] (so collision_loss_weight keeps
+                # its scale) but upweights the worst waypoints (~max as p->inf), while
+                # still spreading gradient over all high-risk points (unlike hard max).
+                p = 4.0
+                ### we punish high risk values exponentially
+                col = self.collision_loss_weight * (
+                    risk_at.pow(p).mean(dim=(1, 2, 3)).clamp_min(1e-12).pow(1.0 / p))   # [B]
+                loss_dict["wps_collision_loss"] = (col, torch.ones_like(col, dtype=torch.long))
+
             current_index += size
 
         return loss_dict

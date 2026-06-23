@@ -37,6 +37,9 @@ class DrivingModelConfig:
     speed_wps_mode: str = '2d'
     predict_route_as_wps: bool = True
 
+    collision_loss_weight: float = 0.0
+    collision_topdown_half: float = 18.0
+
     _target_: str = "simlingo_training.models.driving.DrivingModel"
 
 
